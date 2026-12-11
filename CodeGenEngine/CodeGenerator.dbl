@@ -1338,6 +1338,49 @@ namespace CodeGen.Engine
             end
 
             ;;-------------------------------------------------------------------------
+            ;;Do we have repository file definitions specified (-fd)?
+
+            context.SelectedFileDefinitions = ^null
+            if (!errStatus && (context.CurrentTask.FileDefinitions != ^null) && (context.CurrentTask.FileDefinitions.Count > 0))
+            begin
+                ;;File definition processing is exclusive of everything that is used for structure centric processing
+                data conflicts = getFileDefinitionConflicts(context.CurrentTask)
+                if (conflicts.Count > 0) then
+                    errStatus = context.CurrentTask.Errorlog(String.Format("File definitions (-fd) can't be used together with {0}!", String.Join(", ", conflicts)))
+                else
+                begin
+                    context.SelectedFileDefinitions = new RpsFileCollection(context.Repository, RpsLoadMode.NoLoad, context.CurrentTask.UseAlternateFieldNames)
+                    data fileDefinitionName, string
+                    foreach fileDefinitionName in context.CurrentTask.FileDefinitions
+                    begin
+                        data requestedName = fileDefinitionName.Trim().ToUpper()
+
+                        ;;Ignore duplicates
+                        data alreadySelected = false
+                        data selectedFile, @RpsFile
+                        foreach selectedFile in context.SelectedFileDefinitions
+                        begin
+                            if (selectedFile.Name.Equals(requestedName, StringComparison.OrdinalIgnoreCase))
+                                alreadySelected = true
+                        end
+                        if (alreadySelected)
+                            nextloop
+
+                        try
+                        begin
+                            context.SelectedFileDefinitions.Add(new RpsFile(context.Repository, requestedName, context.CurrentTask.UseAlternateFieldNames))
+                        end
+                        catch (e, @RpsFileException)
+                        begin
+                            errStatus = context.CurrentTask.Errorlog(String.Format("File definition {0} specified via -fd was not found in the repository!", requestedName))
+                            exitloop
+                        end
+                        endtry
+                    end
+                end
+            end
+
+            ;;-------------------------------------------------------------------------
             ;;Do we have a UI Toolkit window script specified?
 
             if (!errStatus && (!String.IsNullOrWhiteSpace(context.CurrentTask.WindowScript)))
@@ -2137,6 +2180,58 @@ namespace CodeGen.Engine
 
             ;;All done with this task
             reportTaskSummary()
+
+        endmethod
+
+        ;;; <summary>
+        ;;; Returns the command line options (as they would be written on the command line) whose settings are present
+        ;;; in a task, and which can't be used together with file definitions (-fd).
+        ;;; </summary>
+        private method getFileDefinitionConflicts, @List<string>
+            required in task, @CodeGenTask
+        proc
+            data conflicts = new List<string>()
+
+            if (((task.Structures != ^null) && (task.Structures.Count > 0)) || ((context.TaskSet != ^null) && (context.TaskSet.Structures != ^null) && (context.TaskSet.Structures.Count > 0)))
+                conflicts.Add("-s")
+            if ((task.Aliases != ^null) && (task.Aliases.Count > 0))
+                conflicts.Add("-a")
+            if ((task.SubsetFields != ^null) && (task.SubsetFields.Count > 0))
+                conflicts.Add("-fields")
+            if ((task.FileOverrides != ^null) && (task.FileOverrides.Count > 0))
+                conflicts.Add("-fo")
+            if (!String.IsNullOrWhiteSpace(task.RepositoryFile))
+                conflicts.Add("-file")
+            if (task.MultipleStructures)
+                conflicts.Add("-ms")
+            if (task.PrimaryKeyNumber != 0)
+                conflicts.Add("-opk")
+            if (!String.IsNullOrWhiteSpace(task.Subset))
+                conflicts.Add("-subset")
+            if (!String.IsNullOrWhiteSpace(task.WindowScript))
+                conflicts.Add("-w")
+            if (task.IgnoreScriptFieldAttributes)
+                conflicts.Add("-wn")
+            if (!String.IsNullOrWhiteSpace(task.SelectionWindowScript))
+                conflicts.Add("-ws")
+            if (!String.IsNullOrWhiteSpace(task.MethodCatalogFile))
+                conflicts.Add(task.MethodCatalogStructureMode ? "-smcstrs" : "-smc")
+            if (!String.IsNullOrWhiteSpace(task.MethodCatalogExtensionsFile))
+                conflicts.Add("-smcext")
+            if (!String.IsNullOrWhiteSpace(task.MethodCatalogInterface))
+                conflicts.Add("-interface")
+            if ((task.MethodCatalogInterfaces != ^null) && (task.MethodCatalogInterfaces.Count > 0))
+                conflicts.Add("-iloop")
+            if ((task.MethodCatalogExcludeMethods != ^null) && (task.MethodCatalogExcludeMethods.Count > 0))
+                conflicts.Add("-mexclude")
+            if ((task.MethodCatalogIncludeMethods != ^null) && (task.MethodCatalogIncludeMethods.Count > 0))
+                conflicts.Add("-minclude")
+            if ((task.MethodCatalogExcludeParameters != ^null) && (task.MethodCatalogExcludeParameters.Count > 0))
+                conflicts.Add("-pexclude")
+            if ((task.MethodCatalogIncludeParameters != ^null) && (task.MethodCatalogIncludeParameters.Count > 0))
+                conflicts.Add("-pinclude")
+
+            mreturn conflicts
 
         endmethod
 

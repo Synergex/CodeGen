@@ -46,6 +46,56 @@ namespace UnitTests
 
         endmethod
 
+        ;;; <summary>
+        ;;; Restricts file definition loops to the named file definitions, as if -fd had been used.
+        ;;; </summary>
+        public method SelectFileDefinitions, void
+            required in names, [#]string
+        proc
+            context.SelectedFileDefinitions = new RpsFileCollection(context.Repository, RpsLoadMode.NoLoad)
+            data name, string
+            foreach name in names
+                context.SelectedFileDefinitions.Add(new RpsFile(context.Repository, name))
+        endmethod
+
+        ;;; <summary>
+        ;;; Tokenizes and parses a template, then runs the same tree validation as the code generator (which includes
+        ;;; checking that each token is in a valid location). Returns true if the template is valid.
+        ;;; </summary>
+        public method ValidateTemplate, boolean
+            required in templateString, String
+            required out errorText, String
+            endparams
+        proc
+            errorText = string.Empty
+
+            data tokens, @List<Token>, Tokenizer(context).Tokenize(templateString)
+            if (tokens==^null)
+            begin
+                errorText = context.CurrentTask.LastErrorMessage
+                mreturn false
+            end
+
+            data errors, @List<Tuple<int, int, string>>, new List<Tuple<int, int, string>>()
+            data tree, @FileNode, Parser.Parse(tokens, errors)
+            if (errors != ^null)
+            begin
+                errorText = errors[0].Item3
+                mreturn false
+            end
+
+            tree.Context = context
+            data errorReporter = new ErrorReporting()
+            errorReporter.Visit(tree)
+            if (errorReporter.Errors.Count > 0)
+            begin
+                errorText = errorReporter.Errors[0].Item1
+                mreturn false
+            end
+
+            mreturn true
+        endmethod
+
         public method ExpandCode, boolean
             required in templateString, String
             required out codeString, String

@@ -83,6 +83,7 @@ namespace CodeGen.Engine
             loopProcessors.Add("TO_KEY_SEGMENT_LOOP_RESTRICTED", processToKeySegmentLoopRestricted)
             loopProcessors.Add("BUTTON_LOOP", processButtonLoop)
             loopProcessors.Add("FILE_LOOP", processFileLoop)
+            loopProcessors.Add("FILEDEF_LOOP", processFileDefLoop)
             loopProcessors.Add("TAG_LOOP", processTagLoop)
             loopProcessors.Add("SELECTION_LOOP", processFieldSelectionLoop)
             loopProcessors.Add("SEGMENT_LOOP", processKeySegmentLoop)
@@ -1015,6 +1016,145 @@ namespace CodeGen.Engine
 
         endmethod
 
+        ;;; <summary>
+        ;;; Processes a file definition loop, which iterates all of the file definitions in the repository.
+        ;;; For each file definition the first assigned structure (if there is one) becomes the current structure.
+        ;;; A nested STRUCTURE_LOOP can be used to process all of the structures assigned to the file definition.
+        ;;; </summary>
+        private static method processFileDefLoop, void
+            required in node,       @LoopNode 
+            required in template,   @FileNode 
+            required in loops,      @IEnumerable<LoopNode> 
+            required in expander,   @ITreeNodeVisitor 
+        proc
+            data loop = ^as(node, FileDefLoopNode)
+            data context = template.Context
+
+            if (context.Repository == ^null)
+            begin
+                if (!context.Taskset.EmptyLoopFail)
+                    mreturn
+                throw new ApplicationException(String.Format("The <{0}> loop at line {1} in template {2} can't be processed because no repository is being processed!", node.OpenToken.Value, node.OpenToken.StartLineNumber, context.CurrentTemplateBaseName))
+            end
+
+            ;;Process the file definitions specified with -fd, or all of the file definitions in the repository
+            data filesToProcess = (context.SelectedFileDefinitions != ^null) ? context.SelectedFileDefinitions : context.Repository.Files
+
+            if (filesToProcess.Count == 0)
+            begin
+                if (!context.Taskset.EmptyLoopFail)
+                    mreturn
+                throw new ApplicationException(String.Format("The <{0}> loop at line {1} in template {2} can't be processed because no file definitions are defined!", node.OpenToken.Value, node.OpenToken.StartLineNumber, context.CurrentTemplateBaseName))
+            end
+
+            loop.MaxIndex = filesToProcess.Count - 1
+
+            context.CurrentTask.DebugLog(String.Format("   - {0,-30} -> {1} files", string.Format("<{0}>", loop.OpenToken.Value), loop.MaxIndex + 1))
+
+            ;;Remember what was current before the loop so that it can be put back afterwards
+            data previousStructure = context.GetCurrentStructure()
+            data previousFileIndex = context.CurrentFileIndex
+
+            try
+            begin
+                data ix, int
+                for ix from 0 thru loop.MaxIndex
+                begin
+                    loop.CurrentFile = filesToProcess[ix]
+                    loop.CurrentIndex = ix
+
+                    ;;Get the (validated) structures assigned to the file definition
+                    loop.CurrentStructures = getFileDefStructures(node, template, loop.CurrentFile)
+
+                    if (context.VerboseLoggingEnabled)
+                    begin
+                        data structureNames = String.Join(", ", loop.CurrentStructures.Select(lambda (s) {s.Name}))
+                        if (loop.CurrentStructures.Count == 0) then
+                            context.CurrentTask.VerboseLog(String.Format(" - Processing file definition {0} (no structures assigned)", loop.CurrentFile.Name))
+                        else if (loop.CurrentStructures.Count == 1) then
+                            context.CurrentTask.VerboseLog(String.Format(" - Processing file definition {0} (structure {1})", loop.CurrentFile.Name, structureNames))
+                        else
+                            context.CurrentTask.VerboseLog(String.Format(" - Processing file definition {0} (structures {1})", loop.CurrentFile.Name, structureNames))
+                    end
+
+                    ;;The first assigned structure is the default current structure. If there isn't one, there is no current structure.
+                    if (loop.CurrentStructures.Count > 0) then
+                        setFileDefStructure(context, loop.CurrentStructures[0], loop.CurrentFile)
+                    else
+                    begin
+                        context.ClearCurrentStructure()
+                        context.CurrentFileIndex = 0
+                    end
+
+                    expander.Visit(node.Body)
+                end
+            end
+            finally
+            begin
+                if (previousStructure != ^null) then
+                    context.SetCurrentStructure(previousStructure)
+                else
+                    context.ClearCurrentStructure()
+                context.CurrentFileIndex = previousFileIndex
+            end
+            endtry
+
+        endmethod
+
+        ;;; <summary>
+        ;;; Returns the structures assigned to a file definition, loaded and validated in the same way as structures
+        ;;; specified on the command line. Structures that are excluded from processing (for example with @NOCODEGEN) are omitted.
+        ;;; </summary>
+        private static method getFileDefStructures, @RpsStructureCollection
+            required in node,       @LoopNode 
+            required in template,   @FileNode 
+            required in file,       @RpsFile 
+        proc
+            data context = template.Context
+            data result = new RpsStructureCollection(context.Repository, RpsLoadMode.NoLoad)
+
+            if (file.StructureCount == 0)
+                mreturn result
+
+            data assigned = new RpsStructureCollection(context.Repository, file.Name, context.CurrentTask.UseAlternateFieldNames)
+
+            data assignedStructure, @RpsStructure
+            foreach assignedStructure in assigned
+            begin
+                data errContext, ValidationContext
+                if (RepositoryTools.CheckStructure(context, assignedStructure, errContext)) then
+                    result.Add(assignedStructure)
+                else if (errContext != ValidationContext.Skipped)
+                    throw new ApplicationException(String.Format("The <{0}> loop at line {1} in template {2} can't be processed because structure {3}, which is assigned to file {4}, failed validation!", node.OpenToken.Value, node.OpenToken.StartLineNumber, context.CurrentTemplateBaseName, assignedStructure.Name, file.Name))
+            end
+
+            mreturn result
+
+        endmethod
+
+        ;;; <summary>
+        ;;; Makes a structure that is assigned to a file definition the current structure, and points the
+        ;;; structure level FILE_* tokens and expressions at the file definition being processed.
+        ;;; </summary>
+        private static method setFileDefStructure, void
+            required in context,    @CodeGenContext 
+            required in structure,  @RpsStructure 
+            required in file,       @RpsFile 
+        proc
+            data fileIndex = 0
+            data iy, int
+            for iy from 0 thru structure.Files.Count - 1
+            begin
+                if (structure.Files[iy].Name.Equals(file.Name, StringComparison.OrdinalIgnoreCase))
+                begin
+                    fileIndex = iy
+                    exitloop
+                end
+            end
+            context.SetCurrentStructure(structure)
+            context.CurrentFileIndex = fileIndex
+        endmethod
+
         private static method processTagLoop, void
             required in node,       @LoopNode 
             required in template,   @FileNode 
@@ -1645,9 +1785,39 @@ namespace CodeGen.Engine
             data task = context.CurrentTask
             data currentStructure = context.GetCurrentStructure()
 
+            ;;Is this a structure loop within a file definition loop? If so the structures to process are the ones assigned
+            ;;to the current file definition, and multi-structure mode (-ms) has no meaning.
+            data fileDefLoop, @FileDefLoopNode, ^as(loops.LastOrDefault(lambda (loopnode) {loopnode .is. FileDefLoopNode}), FileDefLoopNode)
+            if (fileDefLoop != ^null)
+            begin
+                loop.Structures = fileDefLoop.CurrentStructures
+                loop.MaxIndex = loop.Structures.Count - 1
+
+                context.CurrentTask.DebugLog(String.Format("   - {0,-30} -> {1} structures", string.Format("<{0}>", loop.OpenToken.Value), loop.Structures.Count))
+
+                ;;A file definition with no assigned structures just doesn't produce anything
+                if (loop.MaxIndex == -1)
+                    mreturn
+
+                data fx, int
+                for fx from 0 thru loop.MaxIndex
+                begin
+                    setFileDefStructure(context, loop.Structures[fx], fileDefLoop.CurrentFile)
+                    loop.CurrentIndex = fx
+                    if (context.VerboseLoggingEnabled)
+                        context.CurrentTask.VerboseLog(String.Format("   - Processing structure {0} (file definition {1})", loop.Structures[fx].Name, fileDefLoop.CurrentFile.Name))
+                    expander.Visit(node.Body)
+                end
+
+                ;;Put the default (first) structure for the file definition back
+                setFileDefStructure(context, loop.Structures[0], fileDefLoop.CurrentFile)
+                mreturn
+            end
+
             if (!context.MultiStructureMode)
                 throw new ApplicationException(String.Format("The <{0}> loop at line {1} in template {2} can't be processed because multi-structure mode (-ms) has not been enabled!", node.OpenToken.Value, node.OpenToken.StartLineNumber, context.CurrentTemplateBaseName))
 
+            loop.Structures = context.Structures
             loop.MaxIndex = context.Structures.Count - 1
 
             ;; Debug log beginning of structure loop
