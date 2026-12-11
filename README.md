@@ -9,6 +9,8 @@ When you have installed CodeGen you can access local documentation by executing 
 ## Requirements
 CodeGen is developed using Visual Studio 2022 and the Synergy .NET development environment. In order to build or use CodeGen you must have a Synergy Development Environment and the latest version of Synergy DBL Integration for Visual Studio installed. For information on how to get started with CodeGen, refer to the documentation.
 
+The Windows installer uses WiX Toolset 5.0.2. Its MSBuild SDK and extensions are restored from NuGet when the solution is built; a machine-wide WiX installation or Visual Studio WiX extension is not required for the build. The Synergy projects still require Synergy DBL Integration.
+
 ## License
 
 Redistribution and use in source and binary forms, with or without
