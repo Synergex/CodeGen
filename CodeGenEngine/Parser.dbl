@@ -138,7 +138,25 @@ namespace CodeGen.Engine
             state.Push(ParserState.LookingForFileHeaderToken)
 
             ;; Are there any tokens that require repository processing?
-            topLevelNode.RequiresRepository = tokens.Any(lambda (t) {t.RequiresRepository == true})
+            ;; Tokens inside a <FILEDEF_LOOP> don't count, because the structures that they use come from the
+            ;; file definitions being processed, not from structures specified on the command line.
+            data fileDefLoopDepth = 0
+            data tokenRequiringRepository, @Token
+            foreach tokenRequiringRepository in tokens
+            begin
+                if ((tokenRequiringRepository.TypeOfToken == TokenType.Loop) && (tokenRequiringRepository.Value == "FILEDEF_LOOP")) then
+                begin
+                    if (tokenRequiringRepository.Closer) then
+                        fileDefLoopDepth -= 1
+                    else
+                        fileDefLoopDepth += 1
+                end
+                else if ((fileDefLoopDepth == 0) && tokenRequiringRepository.RequiresRepository)
+                begin
+                    topLevelNode.RequiresRepository = true
+                    exitloop
+                end
+            end
 
             ;; Are there any tokens that require a namespace?
             topLevelNode.RequiresNamespace = tokens.Any(lambda (t) {t.RequiresNamespace == true})
@@ -547,6 +565,9 @@ namespace CodeGen.Engine
 
             ("FILE_LOOP"),
                 loop = new FileLoopNode() {OpenToken = tokens[startIndex], Body = new List<ITreeNode>()}
+
+            ("FILEDEF_LOOP"),
+                loop = new FileDefLoopNode() {OpenToken = tokens[startIndex], Body = new List<ITreeNode>()}
 
             ("TAG_LOOP"),
                 loop = new TagLoopNode() {OpenToken = tokens[startIndex], Body = new List<ITreeNode>()}

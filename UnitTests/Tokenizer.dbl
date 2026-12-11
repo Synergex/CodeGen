@@ -84,6 +84,47 @@ namespace UnitTests
 ;                Assert.Fail(string.Format("Expected 1 error, got {0}. Last error was {1}.",context.CurrentTask.Errors,context.CurrentTask.LastErrorMessage))
 ;        endmethod
 
+        {TestMethod}
+        {TestCategory("Tokenizer - File Definition Loop")}
+        public method FileDefLoopTokens, void
+        proc
+            data tokens, @List<Token>, new Tokenizer().Tokenize("<FILEDEF_LOOP>x</FILEDEF_LOOP>")
+            Assert.AreEqual(3, tokens.Count)
+            Assert.AreEqual(TokenType.Loop, tokens[0].TypeOfToken)
+            Assert.AreEqual("FILEDEF_LOOP", tokens[0].Value)
+            Assert.IsFalse(tokens[0].Closer)
+            Assert.AreEqual(TokenType.Loop, tokens[2].TypeOfToken)
+            Assert.AreEqual("FILEDEF_LOOP", tokens[2].Value)
+            Assert.IsTrue(tokens[2].Closer)
+        endmethod
+
+        {TestMethod}
+        {TestCategory("Tokenizer - File Definition Loop")}
+        public method FileDefLoopDoesNotRequireStructure, void
+        proc
+            ;;A file definition loop must work when no structure was specified, so it must not require a repository structure
+            data tokens, @List<Token>, new Tokenizer().Tokenize("<FILEDEF_LOOP>x</FILEDEF_LOOP>")
+            Assert.IsFalse(tokens[0].RequiresRepository)
+        endmethod
+
+        {TestMethod}
+        {TestCategory("Tokenizer - File Definition Loop")}
+        public method FileDefLoopStructureLoopStillRequiresRepository, void
+        proc
+            data tokens, @List<Token>, new Tokenizer().Tokenize("<STRUCTURE_LOOP>x</STRUCTURE_LOOP>")
+            Assert.IsTrue(tokens[0].RequiresRepository)
+        endmethod
+
+        {TestMethod}
+        {TestCategory("Tokenizer - File Definition Loop")}
+        public method FileDefLoopFileLoopTokensAreFileLoopTokens, void
+        proc
+            ;;The existing file loop tokens are used within a file definition loop
+            data tokens, @List<Token>, new Tokenizer().Tokenize("<FILEDEF_LOOP><FLOOP_NAME></FILEDEF_LOOP>")
+            Assert.AreEqual(3, tokens.Count)
+            Assert.AreEqual(TokenType.FileLoop, tokens[1].TypeOfToken)
+        endmethod
+
     endclass
 
 endnamespace

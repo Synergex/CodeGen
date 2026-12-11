@@ -1,0 +1,308 @@
+import System
+import System.Collections.Generic
+import System.Text
+import Microsoft.VisualStudio.TestTools.UnitTesting
+import CodeGen.Engine
+import RepositoryAPI
+
+.array 0
+
+namespace UnitTests
+
+    public partial class TreeExpanderTests
+
+        ;;The simulator has UNIT_TEST_1 as the current structure, as if -s UNIT_TEST_1 had been specified. The file
+        ;;definition loop tests use all of the file definitions in the sample repository. The structures that these
+        ;;tests rely on are CUSMAS and UNIT_TEST_1, each of which is assigned to one file, and INVGRP, which is
+        ;;assigned to one file but is excluded from processing with @NOCODEGEN.
+
+        private method expandFileDefTemplate, string
+            required in templateText, string
+        proc
+            data actual, string
+            data errorText, string
+            if (!simulator.ExpandCode(templateText, actual, errorText))
+                Assert.Fail(string.Format("Parse of template code failed. Parser error was {0}",errorText))
+            mreturn actual
+        endmethod
+
+        {TestMethod}
+        {TestCategory("TreeExpander - File Definition Loop")}
+        public method TreeExpander_FileDefLoop001, void
+        proc
+            ;;One pass through the loop for each file definition in the repository
+            data sb = new StringBuilder()
+            data ix, int
+            for ix from 0 thru EnvironmentConfig.Repository.Files.Count - 1
+                sb.Append("x")
+            template = "<FILEDEF_LOOP>x</FILEDEF_LOOP>"
+            expected = sb.ToString()
+            runTest()
+        endmethod
+
+        {TestMethod}
+        {TestCategory("TreeExpander - File Definition Loop")}
+        public method TreeExpander_FileDefLoop002, void
+        proc
+            ;;File loop tokens report on each file definition, in repository order (FLOOP_RPS_NAME is the repository name of the file)
+            data sb = new StringBuilder()
+            data ix, int
+            for ix from 0 thru EnvironmentConfig.Repository.Files.Count - 1
+                sb.Append(EnvironmentConfig.Repository.Files[ix].Name).Append("|")
+            template = "<FILEDEF_LOOP><FLOOP_RPS_NAME>|</FILEDEF_LOOP>"
+            expected = sb.ToString()
+            runTest()
+        endmethod
+
+        {TestMethod}
+        {TestCategory("TreeExpander - File Definition Loop")}
+        public method TreeExpander_FileDefLoop003, void
+        proc
+            ;;Loop utility expressions work in the loop
+            data sb = new StringBuilder()
+            data ix, int
+            for ix from 0 thru EnvironmentConfig.Repository.Files.Count - 1
+            begin
+                sb.Append("x")
+                if (ix < EnvironmentConfig.Repository.Files.Count - 1)
+                    sb.Append(",")
+            end
+            template = "<FILEDEF_LOOP>x<IF MORE>,</IF MORE></FILEDEF_LOOP>"
+            expected = sb.ToString()
+            runTest()
+        endmethod
+
+        {TestMethod}
+        {TestCategory("TreeExpander - File Definition Loop")}
+        public method TreeExpander_FileDefLoop004, void
+        proc
+            ;;Structure tokens use the first structure assigned to each file definition. Files without a usable structure are skipped by the guard.
+            data actual = expandFileDefTemplate("<FILEDEF_LOOP><IF STRUCTURE_ASSIGNED>[<STRUCTURE_NAME>]</IF STRUCTURE_ASSIGNED></FILEDEF_LOOP>")
+            Assert.IsTrue(actual.Contains("[UNIT_TEST_1]"), actual)
+            Assert.IsTrue(actual.Contains("[CUSMAS]"), actual)
+            Assert.IsFalse(actual.Contains("[INVGRP]"), actual)
+        endmethod
+
+        {TestMethod}
+        {TestCategory("TreeExpander - File Definition Loop")}
+        public method TreeExpander_FileDefLoop005, void
+        proc
+            ;;STRUCTURE_ASSIGNED has an ELSE branch for files that have no usable structure
+            data actual = expandFileDefTemplate("<FILEDEF_LOOP><IF STRUCTURE_ASSIGNED>Y<ELSE>N</IF STRUCTURE_ASSIGNED></FILEDEF_LOOP>")
+            Assert.IsTrue(actual.Contains("Y"), actual)
+            Assert.IsTrue(actual.Contains("N"), actual)
+            Assert.AreEqual(EnvironmentConfig.Repository.Files.Count, actual.Length)
+        endmethod
+
+        {TestMethod}
+        {TestCategory("TreeExpander - File Definition Loop")}
+        public method TreeExpander_FileDefLoop006, void
+        proc
+            ;;Structure context loops are used inside a structure loop that is inside the file definition loop
+            data actual = expandFileDefTemplate("<FILEDEF_LOOP><STRUCTURE_LOOP><FIELD_LOOP><FIELD_NAME>;</FIELD_LOOP></STRUCTURE_LOOP></FILEDEF_LOOP>")
+            Assert.IsTrue(actual.Contains("FIELD1;FIELD2;FIELD3;"), actual)
+            Assert.IsTrue(actual.Contains("CUSACC;CUSNAM;"), actual)
+        endmethod
+
+        {TestMethod}
+        {TestCategory("TreeExpander - File Definition Loop")}
+        public method TreeExpander_FileDefLoop007, void
+        proc
+            ;;A nested structure loop processes the structures assigned to the file. No -ms is required.
+            data actual = expandFileDefTemplate("<FILEDEF_LOOP><STRUCTURE_LOOP>[<STRUCTURE_NAME>]</STRUCTURE_LOOP></FILEDEF_LOOP>")
+            Assert.IsTrue(actual.Contains("[UNIT_TEST_1]"), actual)
+            Assert.IsTrue(actual.Contains("[CUSMAS]"), actual)
+        endmethod
+
+        {TestMethod}
+        {TestCategory("TreeExpander - File Definition Loop")}
+        public method TreeExpander_FileDefLoop008, void
+        proc
+            ;;A nested structure loop that finds no usable structures produces nothing, and is not an error
+            data actual = expandFileDefTemplate("<FILEDEF_LOOP><STRUCTURE_LOOP>[<STRUCTURE_NAME>]</STRUCTURE_LOOP></FILEDEF_LOOP>")
+            Assert.IsFalse(actual.Contains("[INVGRP]"), actual)
+        endmethod
+
+        {TestMethod}
+        {TestCategory("TreeExpander - File Definition Loop")}
+        public method TreeExpander_FileDefLoop009, void
+        proc
+            ;;File loop tokens can still be used in a nested structure loop, and the structure level file tokens describe the file definition being processed
+            data actual = expandFileDefTemplate("<FILEDEF_LOOP><STRUCTURE_LOOP><FILE_NAME>=<FLOOP_NAME>;</STRUCTURE_LOOP></FILEDEF_LOOP>")
+            Assert.IsTrue(actual.Length > 0)
+            data pairs, [#]string, actual.Split(new char[#] {';'}, StringSplitOptions.RemoveEmptyEntries)
+            data pair, string
+            foreach pair in pairs
+            begin
+                data parts, [#]string, pair.Split(new char[#] {'='})
+                Assert.AreEqual(2, parts.Length, pair)
+                Assert.AreEqual(parts[1], parts[0], pair)
+            end
+        endmethod
+
+        {TestMethod}
+        {TestCategory("TreeExpander - File Definition Loop")}
+        public method TreeExpander_FileDefLoop010, void
+        proc
+            ;;The current structure is put back when the loop ends
+            data actual = expandFileDefTemplate("<FILEDEF_LOOP></FILEDEF_LOOP><STRUCTURE_NAME>")
+            Assert.AreEqual("UNIT_TEST_1", actual)
+        endmethod
+
+        {TestMethod}
+        {TestCategory("TreeExpander - File Definition Loop")}
+        public method TreeExpander_FileDefLoop011, void
+        proc
+            ;;The current structure is put back after a nested structure loop too
+            data actual = expandFileDefTemplate("<FILEDEF_LOOP><STRUCTURE_LOOP></STRUCTURE_LOOP></FILEDEF_LOOP><STRUCTURE_NAME>")
+            Assert.AreEqual("UNIT_TEST_1", actual)
+        endmethod
+
+        {TestMethod}
+        {TestCategory("TreeExpander - File Definition Loop")}
+        {ExpectedException(^typeof(ApplicationException))}
+        public method TreeExpander_FileDefLoop012, void
+        proc
+            ;;An unguarded structure token for a file with no usable structure fails in the same way as it does elsewhere
+            expandFileDefTemplate("<FILEDEF_LOOP><STRUCTURE_NAME></FILEDEF_LOOP>")
+        endmethod
+
+        {TestMethod}
+        {TestCategory("TreeExpander - File Definition Loop")}
+        {ExpectedException(^typeof(ApplicationException))}
+        public method TreeExpander_FileDefLoop013, void
+        proc
+            ;;A top level structure loop still requires multi-structure mode
+            expandFileDefTemplate("<STRUCTURE_LOOP>x</STRUCTURE_LOOP>")
+        endmethod
+
+        {TestMethod}
+        {TestCategory("TreeExpander - File Definition Loop")}
+        public method TreeExpander_FileDefLoop014, void
+        proc
+            ;;STRUCTURE_ASSIGNED can be used in a file loop, where it is always true because the file was found through a structure
+            template = "<FILE_LOOP><IF STRUCTURE_ASSIGNED>Y<ELSE>N</IF STRUCTURE_ASSIGNED></FILE_LOOP>"
+            expected = "Y"
+            runTest()
+        endmethod
+
+        {TestMethod}
+        {TestCategory("TreeExpander - File Definition Loop")}
+        public method TreeExpander_FileDefLoop015, void
+        proc
+            ;;A file loop nested in a nested structure loop describes the inner file, not the file definition loop's file
+            data actual = expandFileDefTemplate("<FILEDEF_LOOP><STRUCTURE_LOOP><FILE_LOOP><FLOOP_NAME>=</FILE_LOOP><FLOOP_NAME>;</STRUCTURE_LOOP></FILEDEF_LOOP>")
+            data pairs, [#]string, actual.Split(new char[#] {';'}, StringSplitOptions.RemoveEmptyEntries)
+            Assert.IsTrue(pairs.Length > 0)
+            data pair, string
+            foreach pair in pairs
+            begin
+                ;;Each structure in the sample repository is assigned to exactly one file, so inner and outer file are the same
+                data parts, [#]string, pair.Split(new char[#] {'='})
+                Assert.AreEqual(2, parts.Length, pair)
+                Assert.AreEqual(parts[0], parts[1], pair)
+            end
+        endmethod
+
+        {TestMethod}
+        {TestCategory("TreeExpander - File Definition Loop")}
+        public method TreeExpander_FileDefLoop016, void
+        proc
+            ;;When file definitions are selected (-fd) the loop only processes those
+            simulator.SelectFileDefinitions(new string[#] {"CUSMAS"})
+            template = "<FILEDEF_LOOP><FLOOP_RPS_NAME>;</FILEDEF_LOOP>"
+            expected = "CUSMAS;"
+            runTest()
+        endmethod
+
+        {TestMethod}
+        {TestCategory("TreeExpander - File Definition Loop")}
+        public method TreeExpander_FileDefLoop017, void
+        proc
+            ;;Selected file definitions are processed in the order that they were specified, and loop utilities, structures and nested loops work with them
+            simulator.SelectFileDefinitions(new string[#] {"ORDHDR","CUSMAS"})
+            template = "<FILEDEF_LOOP><STRUCTURE_LOOP><STRUCTURE_NAME></STRUCTURE_LOOP><IF MORE>,</IF MORE></FILEDEF_LOOP>"
+            expected = "ORDHDR,CUSMAS"
+            runTest()
+        endmethod
+
+        {TestMethod}
+        {TestCategory("TreeExpander - File Definition Loop")}
+        public method TreeExpander_FileDefLoop018, void
+        proc
+            ;;Selecting a file definition whose only structure is excluded with @NOCODEGEN doesn't fail a guarded template
+            simulator.SelectFileDefinitions(new string[#] {"INVGRP","CUSMAS"})
+            template = "<FILEDEF_LOOP><IF STRUCTURE_ASSIGNED><STRUCTURE_NAME><ELSE>none</IF STRUCTURE_ASSIGNED>;</FILEDEF_LOOP>"
+            expected = "none;CUSMAS;"
+            runTest()
+        endmethod
+
+        {TestMethod}
+        {TestCategory("TreeExpander - File Definition Loop")}
+        public method TreeExpander_FileDefLoop019, void
+        proc
+            ;;FIELD_LOOP is only valid inside a structure loop, not directly in a file definition loop
+            data errorText, string
+            Assert.IsFalse(simulator.ValidateTemplate("<FILEDEF_LOOP><FIELD_LOOP>x</FIELD_LOOP></FILEDEF_LOOP>", errorText))
+            Assert.IsTrue(errorText.Contains("invalid location"), errorText)
+            Assert.IsTrue(simulator.ValidateTemplate("<FILEDEF_LOOP><STRUCTURE_LOOP><FIELD_LOOP>x</FIELD_LOOP></STRUCTURE_LOOP></FILEDEF_LOOP>", errorText), errorText)
+        endmethod
+
+        {TestMethod}
+        {TestCategory("TreeExpander - File Definition Loop")}
+        public method TreeExpander_FileDefLoop020, void
+        proc
+            ;;KEY_LOOP is only valid inside a structure loop, not directly in a file definition loop
+            data errorText, string
+            Assert.IsFalse(simulator.ValidateTemplate("<FILEDEF_LOOP><KEY_LOOP>x</KEY_LOOP></FILEDEF_LOOP>", errorText))
+            Assert.IsTrue(errorText.Contains("invalid location"), errorText)
+            Assert.IsTrue(simulator.ValidateTemplate("<FILEDEF_LOOP><STRUCTURE_LOOP><KEY_LOOP>x</KEY_LOOP></STRUCTURE_LOOP></FILEDEF_LOOP>", errorText), errorText)
+        endmethod
+
+        {TestMethod}
+        {TestCategory("TreeExpander - File Definition Loop")}
+        public method TreeExpander_FileDefLoop021, void
+        proc
+            ;;FILE_LOOP is only valid inside a structure loop, not directly in a file definition loop
+            data errorText, string
+            Assert.IsFalse(simulator.ValidateTemplate("<FILEDEF_LOOP><FILE_LOOP>x</FILE_LOOP></FILEDEF_LOOP>", errorText))
+            Assert.IsTrue(errorText.Contains("invalid location"), errorText)
+            Assert.IsTrue(simulator.ValidateTemplate("<FILEDEF_LOOP><STRUCTURE_LOOP><FILE_LOOP>x</FILE_LOOP></STRUCTURE_LOOP></FILEDEF_LOOP>", errorText), errorText)
+        endmethod
+
+        {TestMethod}
+        {TestCategory("TreeExpander - File Definition Loop")}
+        public method TreeExpander_FileDefLoop022, void
+        proc
+            ;;ENUM_LOOP_STRUCTURE is only valid inside a structure loop, not directly in a file definition loop
+            data errorText, string
+            Assert.IsFalse(simulator.ValidateTemplate("<FILEDEF_LOOP><ENUM_LOOP_STRUCTURE>x</ENUM_LOOP_STRUCTURE></FILEDEF_LOOP>", errorText))
+            Assert.IsTrue(errorText.Contains("invalid location"), errorText)
+            Assert.IsTrue(simulator.ValidateTemplate("<FILEDEF_LOOP><STRUCTURE_LOOP><ENUM_LOOP_STRUCTURE>x</ENUM_LOOP_STRUCTURE></STRUCTURE_LOOP></FILEDEF_LOOP>", errorText), errorText)
+        endmethod
+
+        {TestMethod}
+        {TestCategory("TreeExpander - File Definition Loop")}
+        public method TreeExpander_FileDefLoop023, void
+        proc
+            ;;RELATION_LOOP is only valid inside a structure loop, not directly in a file definition loop
+            data errorText, string
+            Assert.IsFalse(simulator.ValidateTemplate("<FILEDEF_LOOP><RELATION_LOOP>x</RELATION_LOOP></FILEDEF_LOOP>", errorText))
+            Assert.IsTrue(errorText.Contains("invalid location"), errorText)
+            Assert.IsTrue(simulator.ValidateTemplate("<FILEDEF_LOOP><STRUCTURE_LOOP><RELATION_LOOP>x</RELATION_LOOP></STRUCTURE_LOOP></FILEDEF_LOOP>", errorText), errorText)
+        endmethod
+
+        {TestMethod}
+        {TestCategory("TreeExpander - File Definition Loop")}
+        public method TreeExpander_FileDefLoop024, void
+        proc
+            ;;TAG_LOOP is only valid inside a structure loop, not directly in a file definition loop
+            data errorText, string
+            Assert.IsFalse(simulator.ValidateTemplate("<FILEDEF_LOOP><TAG_LOOP>x</TAG_LOOP></FILEDEF_LOOP>", errorText))
+            Assert.IsTrue(errorText.Contains("invalid location"), errorText)
+            Assert.IsTrue(simulator.ValidateTemplate("<FILEDEF_LOOP><STRUCTURE_LOOP><TAG_LOOP>x</TAG_LOOP></STRUCTURE_LOOP></FILEDEF_LOOP>", errorText), errorText)
+        endmethod
+
+    endclass
+
+endnamespace
