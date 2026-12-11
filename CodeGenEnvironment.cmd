@@ -17,7 +17,7 @@ set RPSDAT=%CODEGEN_ROOT%SampleRepository
 set RPSMFIL=%CODEGEN_ROOT%SampleRepository\rpsmain.ism
 set RPSTFIL=%CODEGEN_ROOT%SampleRepository\rpstext.ism
 
-PATH=%CODEGEN_ROOT%Bin\Release;%ProgramFiles(x86)%\MSBuild\Synergex\dbl;%ProgramFiles(x86)%\WiX Toolset v3.9\bin;%PATH%
+PATH=%CODEGEN_ROOT%Bin\Release;%ProgramFiles(x86)%\MSBuild\Synergex\dbl;%PATH%
 
 cd /d %CODEGEN_OUTDIR%
 
