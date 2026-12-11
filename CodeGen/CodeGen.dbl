@@ -1101,6 +1101,98 @@ proc
     end
 
     ;;-------------------------------------------------------------------------
+    ;;Do we have Repository file definitions specified?
+
+    if (ok && CommandLineParser.Parse("fd",ClValues))
+    begin
+        if (restrictTaskOptions) then
+        begin
+            Console.WriteLine("ERROR: Option -fd may not be used with an input file that contains multiple tasks!")
+            ok = false
+            exitCode = 1
+        end
+        else if (ClValues.Count == 0) then
+        begin
+            Console.WriteLine("ERROR: No file definition names were specified after the -fd option!")
+            ok = false
+            exitCode = 1
+        end
+        else
+        begin
+            ;;File definition processing can't be combined with the options that select structures (including
+            ;;a repository file definition via -file), window scripts or method catalog data.
+            data conflictingOptions = new string[#] {"s","a","fields","fo","ms","opk","subset","w","wn","ws","smc","smcext","smcstrs","interface","iloop","mexclude","minclude","pexclude","pinclude","file"}
+            data conflictingOption, string
+            foreach conflictingOption in conflictingOptions
+            begin
+                if (CommandLineParser.Parse(conflictingOption))
+                begin
+                    Console.WriteLine("ERROR: Option -fd can't be used with option -{0}!",conflictingOption)
+                    ok = false
+                    exitCode = 1
+                end
+            end
+
+            ;;If a single value was specified, and it contains a period, and a file with that name exists, then it is an
+            ;;input file that lists the file definition names, one per line. Otherwise the values are the names themselves.
+            data fdNames, @List<String>, new List<String>()
+            if (ok)
+            begin
+                if ((ClValues.Count == 1) && ClValues[0].Contains(".") && File.Exists(ClValues[0])) then
+                begin
+                    try
+                    begin
+                        data commentChars, [#]char, new char[3]
+                        commentChars[0] = ';'
+                        commentChars[1] = '!'
+                        commentChars[2] = '#'
+                        data fdLine, String
+                        foreach fdLine in File.ReadAllLines(ClValues[0])
+                        begin
+                            ;;Ignore comments (lines that start with a comment character, or text after one) and blank lines
+                            data lineText = fdLine
+                            data commentPos = lineText.IndexOfAny(commentChars)
+                            if (commentPos >= 0)
+                                lineText = lineText.Substring(0,commentPos)
+                            lineText = lineText.Trim()
+                            if (lineText.Length > 0)
+                                fdNames.Add(lineText)
+                        end
+                    end
+                    catch (ex, @Exception)
+                    begin
+                        Console.WriteLine("ERROR: Unable to read file definition names from file {0} specified via the -fd option! {1}",ClValues[0],ex.Message)
+                        ok = false
+                        exitCode = 1
+                    end
+                    endtry
+
+                    if (ok && (fdNames.Count == 0))
+                    begin
+                        Console.WriteLine("ERROR: No file definition names were found in file {0} specified via the -fd option!",ClValues[0])
+                        ok = false
+                        exitCode = 1
+                    end
+                end
+                else
+                begin
+                    fdNames.AddRange(ClValues)
+                end
+            end
+
+            if (ok)
+            begin
+                data fdName, String
+                foreach fdName in fdNames
+                begin
+                    if (!task.FileDefinitions.Contains(fdName.ToUpper()))
+                        task.FileDefinitions.Add(fdName.ToUpper())
+                end
+            end
+        end
+    end
+
+    ;;-------------------------------------------------------------------------
     ;;Do we have Repository structures specified?
 
     if (ok && CommandLineParser.Parse("s",ClValues))

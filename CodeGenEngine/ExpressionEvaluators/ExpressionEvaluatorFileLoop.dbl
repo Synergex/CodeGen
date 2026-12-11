@@ -94,6 +94,7 @@ namespace CodeGen.Engine
             fileLoopExpressionEvaluators.Add("RELATIVE", evaluateFloopRelative)
             fileLoopExpressionEvaluators.Add("STATICRFA", evaluateFloopStaticRfa)
             fileLoopExpressionEvaluators.Add("STORED_GRFA", evaluateFloopStoredGrfa)
+            fileLoopExpressionEvaluators.Add("STRUCTURE_ASSIGNED", evaluateFloopStructureAssigned)
             fileLoopExpressionEvaluators.Add("TERABYTE", evaluateFloopTerabyte)
             fileLoopExpressionEvaluators.Add("USERDEFINED", evaluateFloopUserDefined)
             fileLoopExpressionEvaluators.Add("USERTEXT", evaluateFloopUserText)
@@ -116,9 +117,16 @@ namespace CodeGen.Engine
             specific, @Func<RpsFileCollection, RpsFile, int, boolean> 
             endparams
         proc
+            ;;Use the innermost file loop. A <FILE_LOOP> can be nested inside a <FILEDEF_LOOP>.
             lambda isFileLoop(node) node .is. FileLoopNode
-            data loop, @FileLoopNode, ^as(loops.First(isFileLoop), FileLoopNode)
-            mreturn specific(template.Context.GetCurrentStructure().Files, loop.CurrentFile, loop.CurrentIndex)
+            data loop, @FileLoopNode, ^as(loops.Last(isFileLoop), FileLoopNode)
+            ;;A <FILEDEF_LOOP> iterates all repository files. A <FILE_LOOP> iterates the files assigned to the current structure.
+            data files, @RpsFileCollection
+            if (loop .is. FileDefLoopNode) then
+                files = (template.Context.SelectedFileDefinitions != ^null) ? template.Context.SelectedFileDefinitions : template.Context.Repository.Files
+            else
+                files = template.Context.GetCurrentStructure().Files
+            mreturn specific(files, loop.CurrentFile, loop.CurrentIndex)
         endmethod
 
         ;; -------------------------------------------------------------------------------------------------------------------------------
@@ -171,6 +179,22 @@ namespace CodeGen.Engine
         proc
             lambda doEvaluate(files, currentfile, index) (currentfile.StructureCount > 1)
             mreturn EvaluateFileLoopExpression(tkn, template, loops, doEvaluate)
+        endmethod
+
+        private static method evaluateFloopStructureAssigned, boolean
+            tkn, @Token 
+            template, @FileNode 
+            loops, @IEnumerable<LoopNode> 
+            endparams
+        proc
+            ;;Within a <FILEDEF_LOOP> this reports whether the file has a structure that can actually be processed. A structure that
+            ;;is excluded with @NOCODEGEN is assigned to the file but is not available, so it doesn't count.
+            lambda isFileLoop(node) node .is. FileLoopNode
+            data loop, @FileLoopNode, ^as(loops.Last(isFileLoop), FileLoopNode)
+            data fileDefLoop, @FileDefLoopNode, ^as(loop, FileDefLoopNode)
+            if ((fileDefLoop != ^null) && (fileDefLoop.CurrentStructures != ^null))
+                mreturn fileDefLoop.CurrentStructures.Count > 0
+            mreturn loop.CurrentFile.StructureCount > 0
         endmethod
 
         private static method evaluateFloopNoChangeTracking, boolean
