@@ -417,6 +417,81 @@ namespace CodeGen.Engine
             mreturn ExpandKeySegmentLoopToken(tkn, template, loops, doExpand)
         endmethod
 
+        ;;; <summary>
+        ;;; Expands the SEGMENT_SQL_COLUMNS token. Emits the SQL column name(s), each enclosed in
+        ;;; square brackets, followed by the sort order, e.g. [FIELD_ONE] ASC, [FIELD_TWO] ASC
+        ;;; that the current key segment represents, in a form suitable for use in SQL
+        ;;; CREATE TABLE or CREATE INDEX statements. If the segment refers to an overlay field
+        ;;; then the overlay is resolved to the real (non-overlay) fields that it covers, and
+        ;;; a comma-separated list of those columns is returned. If an overlay does not map exactly
+        ;;; to real fields a warning is reported and a message is emitted instead of columns.
+        ;;; NOTE: The token's case modifier is applied to the column names only (ASC and DESC
+        ;;; are always upper case), so this token is NOT registered in the dictionary of
+        ;;; key segment loop token expanders (which would apply the modifier to the whole result).
+        ;;; See the dispatcher in ExpandToken.
+        ;;; </summary>
+        private static method expandSegmentSqlColumns, string
+            tkn, @Token 
+            template, @FileNode 
+            loops, @IEnumerable<LoopNode> 
+            endparams
+        proc
+            lambda doExpand(str, ky, segment, index)
+            begin
+                if (segment.SegmentType != RpsKeySegmentType.Field)
+                    throw new ApplicationException(template.GetTokenErrorMessage(tkn, String.Format("can only be used with FIELD key segments. Structure {0}, key {1}, contains a {2} segment", str.Name, ky.SequenceNumber, segment.SegmentType.ToString())))
+
+                ;;Determine the real field(s) that the segment represents
+                data fields, @List<RpsField>
+                data overlayField, @RpsField, LoopExpander.getOverlayFieldForSegment(str, segment)
+                if (overlayField != ^null) then
+                begin
+                    ;;An overlay must map exactly to one or more real fields. If it doesn't, report a
+                    ;;warning (and let processing continue) and emit a message in place of the columns.
+                    try
+                    begin
+                        fields = LoopExpander.getUnderlyingOverlayFields(str, overlayField, segment, 1)
+                    end
+                    catch (ex, @ApplicationException)
+                    begin
+                        template.Context.CurrentTask.Warning(ex.Message)
+                        mreturn "*** Overlay used in key segment definition does not map to columns ***"
+                    end
+                    endtry
+                end
+                else
+                begin
+                    data realField, @RpsField, str.Fields.FirstOrDefault(lambda (fld) { fld.OriginalName == segment.Field })
+                    if (realField == ^null)
+                        throw new ApplicationException(template.GetTokenErrorMessage(tkn, String.Format("could not find key segment field {0} in structure {1}", segment.Field, str.Name)))
+                    fields = new List<RpsField>()
+                    fields.Add(realField)
+                end
+
+                ;;The segment order applies, or if not specified then the key order
+                data sortOrder, string, "ASC"
+                if (segment.Order == RpsKeySegmentOrder.Descending) then
+                    sortOrder = "DESC"
+                else if ((segment.Order == RpsKeySegmentOrder.Unspecified) && (ky.SortOrder == RpsKeyOrder.Descending))
+                    sortOrder = "DESC"
+
+                data sb, @StringBuilder, new StringBuilder()
+                data thisField, @RpsField
+                foreach thisField in fields
+                begin
+                    if (sb.Length > 0)
+                        sb.Append(", ")
+                    sb.Append("[")
+                    sb.Append(ChangeResultCase(getFieldSqlName(template.Context.CurrentTask, thisField), tkn.Modifier))
+                    sb.Append("] ")
+                    sb.Append(sortOrder)
+                end
+
+                mreturn sb.ToString()
+            end
+            mreturn ExpandKeySegmentLoopToken(tkn, template, loops, doExpand)
+        endmethod
+
         private static method expandSegmentStructure, string
             tkn, @Token 
             template, @FileNode 

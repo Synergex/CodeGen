@@ -1904,28 +1904,36 @@ namespace CodeGen.Engine
             mreturn ExpandFieldLoopToken(tkn, template, loops, doExpand)
         endmethod
 
+        ;;; <summary>
+        ;;; Returns the SQL name of a field, after applying any SQL name tweaks
+        ;;; (SQLNAMENO$ and SQLNAME$$ID) that are active for the current task.
+        ;;; </summary>
+        private static method getFieldSqlName, string
+            task, @CodeGenTask
+            field, @RpsField
+            endparams
+        proc
+            if (task.Tweaks != ^null)
+            begin
+                if (task.Tweaks.Contains("SQLNAMENO$")) then
+                begin
+                    mreturn field.SqlName.Replace("$","")
+                end
+                else if (task.Tweaks.Contains("SQLNAME$$ID"))
+                begin
+                    mreturn field.SqlName.Replace("$$","Id")
+                end
+            end
+            mreturn field.SqlName
+        endmethod
+
         private static method expandFieldSqlName, string
             tkn, @Token 
             template, @FileNode 
             loops, @IEnumerable<LoopNode> 
             endparams
         proc
-            lambda doExpand(str, field)
-            begin
-                data task, @CodeGenTask, template.Context.CurrentTask
-                if (task.Tweaks != ^null)
-                begin
-                    if (task.Tweaks.Contains("SQLNAMENO$")) then
-                    begin
-                        mreturn field.SqlName.Replace("$","")
-                    end
-                    else if (task.Tweaks.Contains("SQLNAME$$ID"))
-                    begin
-                        mreturn field.SqlName.Replace("$$","Id")
-                    end
-                end
-                mreturn field.SqlName
-            end
+            lambda doExpand(str, field) getFieldSqlName(template.Context.CurrentTask, field)
             mreturn ExpandFieldLoopToken(tkn, template, loops, doExpand)
         endmethod
 

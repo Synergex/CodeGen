@@ -1216,7 +1216,7 @@ namespace CodeGen.Engine
             mreturn ((!String.IsNullOrWhiteSpace(field.OverlaysField)) || (field.GroupType==RpsFieldGroup.Overlay))
         endmethod
 
-        private static method getOverlayFieldForSegment, @RpsField
+        public static method getOverlayFieldForSegment, @RpsField
             required in str, @RpsStructure
             required in seg, @RpsKeySegment
         proc
@@ -1233,10 +1233,11 @@ namespace CodeGen.Engine
             mreturn overlayField
         endmethod
 
-        private static method getUnderlyingOverlayFields, @List<RpsField>
+        public static method getUnderlyingOverlayFields, @List<RpsField>
             required in str, @RpsStructure
             required in overlayField, @RpsField
             required in seg, @RpsKeySegment
+            required in minimumFields, int
         proc
             data underlyingFields, @List<RpsField>, new List<RpsField>()
             data overlayStart, int, overlayField.StartPosition
@@ -1278,7 +1279,7 @@ namespace CodeGen.Engine
                 nextPosition += matchingField.Size
             end
 
-            if ((nextPosition != targetEnd + 1) || (underlyingFields.Count < 2))
+            if ((nextPosition != targetEnd + 1) || (underlyingFields.Count < minimumFields))
                 throw new ApplicationException(String.Format("When processing structure {0} key segment overlay field {1} at position {2} length {3} could not be mapped cleanly to multiple contiguous fields.", str.Name, overlayField.OriginalName, overlayStart, overlayField.Size))
 
             mreturn underlyingFields
@@ -1309,7 +1310,7 @@ namespace CodeGen.Engine
 
                         if (overlayField != ^null) then
                         begin
-                            data underlyingFields, @List<RpsField>, getUnderlyingOverlayFields(str, overlayField, segment)
+                            data underlyingFields, @List<RpsField>, getUnderlyingOverlayFields(str, overlayField, segment, 2)
                             data underlyingField, @RpsField
                             data expandedPosition, d, 0
                             data expandedLength, d, 0
@@ -1345,6 +1346,13 @@ namespace CodeGen.Engine
                         else
                         begin
                             data field, @RpsField, str.Fields.FirstOrDefault(lambda (fld) { fld.OriginalName == segment.Field })
+
+                            ;; By default overlay fields are removed from the structure, so if the segment
+                            ;; names an overlay field we use that, rather than failing. This allows tokens
+                            ;; like <SEGMENT_SQL_COLUMNS> to resolve the overlay to the real fields.
+                            if (field == ^null)
+                                field = getOverlayFieldForSegment(str, segment)
+
                             if (field == ^null)
                                 throw new ApplicationException(String.Format("When processing structure {0} key segment field {1} was not found.", str.Name, segment.Field))
                             items.Add(Tuple.Create(segment, field, ix))
